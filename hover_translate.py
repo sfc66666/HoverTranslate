@@ -34,7 +34,7 @@ from pathlib import Path
 # 添加项目路径
 sys.path.insert(0, str(Path(__file__).parent))
 
-from core.config import load_config, config_status, AppConfig
+from core.config import load_config, config_status, apply_provider_preset, AppConfig
 from core.text_capture import get_selected_text
 from core.clipboard_fallback import ClipboardFallback
 from core.translate_engine import TranslateEngine, detect_language
@@ -234,15 +234,18 @@ class HoverTranslateApp:
 
     def run(self):
         """运行主消息循环"""
+        from core.config import PROVIDER_PRESETS
+        preset = PROVIDER_PRESETS.get(self.config.provider, {})
+        provider_name = preset.get("name", self.config.provider)
         mode_desc = "全局鼠标钩子" if self._hook_mode == "hook" else "轮询模式 (无需管理员)"
         print("\n" + "=" * 50)
         print("  HoverTranslate - 选中即翻译")
         print("=" * 50)
         print(f"  状态: [OK] 已启动")
+        print(f"  引擎: {provider_name} / {self.config.model}")
         print(f"  检测: {mode_desc}")
-        print(f"  模型: {self.config.model}")
         print(f"  用法: 任意界面选中英文/中文，松手自动翻译")
-        print(f"  操作: 点击悬浮窗关闭 | 钉住 | 复制")
+        print(f"  操作: 点击悬浮窗关闭 | 钉住 | 收藏 | 复制")
         print(f"  退出: 关闭此窗口 或 Ctrl+C")
         print("=" * 50 + "\n")
 
@@ -317,6 +320,23 @@ def main():
         "--force-poll", action="store_true",
         help="强制使用轮询模式（无需管理员权限）"
     )
+    parser.add_argument(
+        "--provider", type=str, default=None,
+        choices=["deepseek", "mimo", "openai", "custom"],
+        help="模型提供商: deepseek / mimo / openai / custom"
+    )
+    parser.add_argument(
+        "--api-key", type=str, default=None,
+        help="API Key（覆盖配置文件）"
+    )
+    parser.add_argument(
+        "--model", type=str, default=None,
+        help="模型名称（覆盖配置文件）"
+    )
+    parser.add_argument(
+        "--api-url", type=str, default=None,
+        help="API 地址（自定义提供商时使用）"
+    )
 
     args = parser.parse_args()
 
@@ -334,6 +354,28 @@ def main():
         config.auto_hide_ms = 0
     if args.force_poll:
         config.force_poll = True
+    if args.provider:
+        config.provider = args.provider
+    if args.api_key:
+        config.api_key = args.api_key
+    if args.model:
+        config.model = args.model
+        model_explicit = True
+    else:
+        model_explicit = False
+    url_explicit = bool(args.api_url)
+    if args.api_url:
+        config.api_url = args.api_url
+
+    # CLI 覆盖 provider 后重新拉预设，保留用户显式指定的值
+    if args.provider:
+        apply_provider_preset(config, force=True)
+        if model_explicit:
+            config.model = args.model
+        if url_explicit:
+            config.api_url = args.api_url
+    else:
+        apply_provider_preset(config, force=False)
 
     # 日志
     setup_logging(config.debug)

@@ -17,14 +17,44 @@ CONFIG_DIR = Path.home() / ".hover_translate"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
 
+# 模型提供商预设
+PROVIDER_PRESETS = {
+    "deepseek": {
+        "name": "DeepSeek",
+        "api_url": "https://api.deepseek.com/v1/chat/completions",
+        "model": "deepseek-chat",
+        "env_key": "DEEPSEEK_API_KEY",
+    },
+    "mimo": {
+        "name": "Xiaomi MiMo",
+        "api_url": "https://api.xiaomimimo.com/v1/chat/completions",
+        "model": "mimo-v2.5",
+        "env_key": "MIMO_API_KEY",
+    },
+    "openai": {
+        "name": "OpenAI",
+        "api_url": "https://api.openai.com/v1/chat/completions",
+        "model": "gpt-4o",
+        "env_key": "OPENAI_API_KEY",
+    },
+    "custom": {
+        "name": "Custom",
+        "api_url": "",
+        "model": "",
+        "env_key": "HT_API_KEY",
+    },
+}
+
+
 @dataclass
 class AppConfig:
     """应用配置"""
 
-    # ---- DeepSeek API ----
+    # ---- API ----
+    provider: str = "deepseek"      # 提供商: deepseek / mimo / openai / custom
     api_key: str = ""
-    api_url: str = "https://api.deepseek.com/v1/chat/completions"
-    model: str = "deepseek-chat"
+    api_url: str = ""
+    model: str = ""
     temperature: float = 0.3
     api_timeout: int = 10
 
@@ -61,7 +91,7 @@ def load_config() -> AppConfig:
     """
     加载配置。
 
-    优先级：环境变量 > config.json > 默认值
+    优先级：环境变量 > config.json > 提供商预设 > 默认值
     """
     config = AppConfig()
 
@@ -77,11 +107,23 @@ def load_config() -> AppConfig:
         except Exception as e:
             logger.warning(f"配置文件读取失败: {e}")
 
-    # 2. 环境变量覆盖（优先级更高）
+    # 2. 提供商预设填充（如果 api_url/model 为空，按 provider 自动填）
+    preset = PROVIDER_PRESETS.get(config.provider, PROVIDER_PRESETS["deepseek"])
+    if not config.api_url:
+        config.api_url = preset["api_url"]
+    if not config.model:
+        config.model = preset["model"]
+
+    # 3. 环境变量覆盖（优先级更高）
+    # 先按当前 provider 的专用 key 读
+    provider_env_key = preset.get("env_key", "HT_API_KEY")
     env_map = {
-        "DEEPSEEK_API_KEY": "api_key",
-        "DEEPSEEK_API_URL": "api_url",
-        "DEEPSEEK_MODEL": "model",
+        provider_env_key: "api_key",
+        "DEEPSEEK_API_KEY": "api_key",       # 兼容旧配置
+        "HT_API_KEY": "api_key",             # 通用 key
+        "HT_API_URL": "api_url",
+        "HT_MODEL": "model",
+        "HT_PROVIDER": "provider",
         "HT_AUTO_HIDE_MS": "auto_hide_ms",
         "HT_COOLDOWN_MS": "cooldown_ms",
         "HT_DEBUG": "debug",
@@ -103,7 +145,24 @@ def load_config() -> AppConfig:
             except (ValueError, TypeError):
                 logger.warning(f"环境变量 {env_var}={env_val!r} 类型不匹配，已忽略")
 
+    # 4. 如果切换了 provider 但 api_url/model 仍为空，再填一次
+    preset = PROVIDER_PRESETS.get(config.provider, PROVIDER_PRESETS["deepseek"])
+    if not config.api_url:
+        config.api_url = preset["api_url"]
+    if not config.model:
+        config.model = preset["model"]
+
     return config
+
+
+def apply_provider_preset(config: AppConfig, force: bool = False):
+    """根据 provider 字段填充 api_url 和 model。（force=True 时强制覆盖）"""
+    preset = PROVIDER_PRESETS.get(config.provider, PROVIDER_PRESETS["deepseek"])
+    if force or not config.api_url:
+        config.api_url = preset["api_url"]
+    if force or not config.model:
+        config.model = preset["model"]
+    logger.info(f"提供商预设已应用: {preset['name']} -> {config.api_url} (model={config.model})")
 
 
 def save_config(config: AppConfig) -> bool:
@@ -122,8 +181,12 @@ def save_config(config: AppConfig) -> bool:
 
 def config_status(config: AppConfig) -> str:
     """生成配置状态摘要"""
+    preset = PROVIDER_PRESETS.get(config.provider, {})
+    provider_name = preset.get("name", config.provider)
     lines = [
+        f"提供商: {provider_name} ({config.provider})",
         f"API Key: {'[OK] 已设置' if config.api_key else '[!!] 未设置'}",
+        f"API URL: {config.api_url}",
         f"Model: {config.model}",
         f"PDF 清理: {'开' if config.pdf_clean else '关'}",
         f"增量模式: {'开' if config.incremental_mode else '关'}",
